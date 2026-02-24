@@ -1,68 +1,18 @@
-import React, { useState, useEffect, useRef } from "react";
-import Logo from "./logo.svg";
-import { ReactComponent as FlameSVG } from "./assets/flame.svg";
-import { RotateCw } from "lucide-react";
-import EditorToolbar from "./components/EditorToolbar";
+import React, { useState, useEffect } from "react";
 import BurgerMenu from "./components/BurgerMenu";
 import Sidebar from "./components/Sidebar";
 import EditLayout from "./components/EditLayoutSidebar";
+import QuillEditor from "./components/QuillEditor";
+import BurgerIcon from "./components/BurgerIcon";
+import FlameButton from "./components/FlameButton";
+import { useSessions } from "./context/SessionsContext";
 
-
-/* === ICONS === */
-const BurgerIcon = ({ className }) => (
-  <svg className={className} width="22" height="22" viewBox="0 0 24 24" fill="none">
-    <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-  </svg>
-);
-
-/* === FLAME BUTTON === */
-function FlameButton() {
-  const [lit, setLit] = useState(false);
-
-  return (
-    <button
-      onClick={() => setLit((v) => !v)}
-      className={`p-2 border-2 border-white rounded-md flex items-center justify-center transition-all duration-300 hover:scale-105 ${
-        lit ? "bg-white/5 shadow-[0_0_15px_3px_rgba(255,120,0,0.4)]" : ""
-      }`}
-    >
-      <FlameSVG
-        width="22"
-        height="22"
-        className={`transition-all duration-500 ${
-          lit
-            ? "text-orange-400 animate-flame"
-            : "text-white drop-shadow-[0_0_2px_#ffffff80]"
-        }`}
-      />
-    </button>
-  );
-}
-
-/* === EDITOR === */
-function Editor({ current, onEditTitle, onEditContent, onToggleMenu }) {
+function EditorWrapper({ current, onEditTitle, onEditContent, onToggleMenu }) {
   const [title, setTitle] = useState(current?.title || "");
-  const editorRef = useRef(null);
 
   useEffect(() => {
     setTitle(current?.title || "");
   }, [current]);
-
-  useEffect(() => {
-    if (editorRef.current && current?.content !== undefined) {
-      editorRef.current.innerHTML = current.content || "";
-    }
-  }, [current?.id]);
-
-  const handleInput = (e) => {
-    const html = e.currentTarget.innerHTML;
-    onEditContent(html);
-  };
-
-  const execCommand = (cmd, val = null) => {
-    editorRef.current?.focus();
-    document.execCommand(cmd, false, val);
-  };
 
   return (
     <div className="flex-1 flex flex-col min-w-0 relative">
@@ -90,16 +40,13 @@ function Editor({ current, onEditTitle, onEditContent, onToggleMenu }) {
 
       <main className="relative flex-1 p-6 bg-gradient-to-br from-[#012d73] to-black overflow-auto">
         {current ? (
-          <>
-            <EditorToolbar execCommand={execCommand} />
-            <div
-              ref={editorRef}
-              contentEditable
-              suppressContentEditableWarning
-              className="w-full min-h-[400px] bg-[#0f0f10] text-white p-4 rounded-lg shadow-inner focus:outline-none overflow-auto mt-20 leading-relaxed"
-              onInput={handleInput}
-            />
-          </>
+          <QuillEditor
+            value={current.content || ""}
+            onChange={onEditContent}
+            onBlur={() => {
+              /* can be used for autosave trigger */
+            }}
+          />
         ) : (
           <div className="text-white/40 text-center mt-20">
             Select or create a session to begin.
@@ -112,168 +59,78 @@ function Editor({ current, onEditTitle, onEditContent, onToggleMenu }) {
 
 /* === MAIN APP === */
 export default function App() {
-  const [sessions, setSessions] = useState([]);
-  const [search, setSearch] = useState("");
-  const [currentId, setCurrentId] = useState(null);
+  const { state, dispatch } = useSessions();
+  const { sessions, currentId } = state;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [lastSaved, setLastSaved] = useState(null);
-  const [inactive, setInactive] = useState(false);
   const [view, setView] = useState("editor"); // "editor" | "layout"
 
-
-  // === Load saved sessions & restore books on launch ===
+  // === Load, Save, and Listen for Electron Events ===
   useEffect(() => {
-    // Restore local saved sessions (legacy)
-    const saved = localStorage.getItem("offlineWriterSessions");
-    const savedId = localStorage.getItem("offlineWriterCurrentId");
-    if (saved) {
-      setSessions(JSON.parse(saved));
-      if (savedId) setCurrentId(savedId);
+    // Load from localStorage on initial render
+    const savedState = localStorage.getItem("authno-state");
+    if (savedState) {
+      const parsed = JSON.parse(savedState);
+      dispatch({ type: "SET_SESSIONS", payload: parsed.sessions || [] });
+      dispatch({ type: "SET_CURRENT_ID", payload: parsed.currentId || null });
     }
 
-    // 🔹 Restore previously open books from file paths (via preload)
-    const savedBooks = localStorage.getItem("openBooks");
-      if (savedBooks) {
-        try {
-          const books = JSON.parse(savedBooks);
-          if (Array.isArray(books) && window.electron?.restoreBooks) {
-            window.electron.restoreBooks(books);
-          }
-        } catch (err) {
-          console.error("Failed to restore books:", err);
-        }
-      }
-  }, []);
-
-  // 💾 Save open books for next launch
-  useEffect(() => {
-    localStorage.setItem("openBooks", JSON.stringify(sessions));
-  }, [sessions]);
-
-  // ✅ Receive validated books from preload (after existence check)
-  useEffect(() => {
+    // Listener for restored books
     const handleRestore = (event) => {
       if (event.data.type === "restored-books") {
-        setSessions((prev) => {
-          // merge restored books without duplicates
-          const newOnes = event.data.books.filter(
-            (book) => !prev.some((s) => s.filePath === book.filePath)
-          );
-          return [...newOnes, ...prev];
-        });
+        dispatch({ type: "MERGE_SESSIONS", payload: event.data.books });
       }
       if (event.data.type === "missing-books") {
         event.data.messages.forEach((msg) => alert(msg));
       }
     };
     window.addEventListener("message", handleRestore);
-    return () => window.removeEventListener("message", handleRestore);
-  }, []);
 
+    // Listener for opening .authbook files
+    const openAuthBookCleanup = window.electron?.onOpenAuthBook((book) => {
+      const newBook = {
+        id: Date.now().toString(),
+        title: book.title || "Untitled Book",
+        content: book.content || "",
+        preview:
+          (book.content || "").replace(/<[^>]*>?/gm, "").slice(0, 60) + "...",
+        filePath: book.filePath,
+        type: "book",
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
+      };
+      dispatch({ type: "ADD_SESSION_IF_NOT_EXISTS", payload: newBook });
+    });
+
+    return () => {
+      window.removeEventListener("message", handleRestore);
+      openAuthBookCleanup?.();
+    };
+  }, [dispatch]);
+
+  // Save state to localStorage whenever it changes
   useEffect(() => {
-    if (window.electron?.onOpenAuthBook) {
-      const listener = (book) => {
-        if (sessions.some((s) => s.filePath === book.filePath)) return;
+    localStorage.setItem("authno-state", JSON.stringify(state));
+  }, [state]);
 
-        const newBook = {
-          id: Date.now().toString(),
-          title: book.title || "Untitled Book",
-          content: book.content || "",
-          preview:
-            (book.content || "").replace(/<[^>]*>?/gm, "").slice(0, 60) + "...",
-          filePath: book.filePath,
-          type: "book",
-          created: new Date().toISOString(),
-          updated: new Date().toISOString(),
-        };
-
-        setSessions((prev) => [newBook, ...prev]);
-        setCurrentId(newBook.id);
-      };
-
-      window.electron.onOpenAuthBook(listener);
-
-      // ✅ Clean up event listener when unmounting
-      return () => {
-        window.removeEventListener("open-authbook", listener);
-      };
-    }
-  }, [sessions]);
-
-
-
-  const newBook = () => {
-    const id = Date.now().toString();
-    const now = new Date().toISOString();
-    const newS = {
-      id,
-      title: "Untitled Book",
-      preview: "A new story...",
-      content: "",
-      type: "book",
-      created: now,
-      updated: now,
-    };
-    setSessions((s) => [newS, ...s]);
-    setCurrentId(id);
+  const handleEditTitle = (newTitle) => {
+    dispatch({ type: "EDIT_SESSION_TITLE", payload: newTitle });
+  };
+  
+  const handleEditContent = (newContent) => {
+    dispatch({ type: "EDIT_SESSION_CONTENT", payload: newContent });
   };
 
-  const newStoryboard = () => {
-    const id = Date.now().toString();
-    const now = new Date().toISOString();
-    const newS = {
-      id,
-      title: "Untitled Storyboard",
-      preview: "Visual outline...",
-      content: "",
-      type: "storyboard",
-      created: now,
-      updated: now,
-    };
-    setSessions((s) => [newS, ...s]);
-    setCurrentId(id);
-  };
-
-  const handleSelect = (id) => setCurrentId(id);
-  const handleEditTitle = (newTitle) =>
-    setSessions((s) => s.map((x) => (x.id === currentId ? { ...x, title: newTitle } : x)));
-  const handleEditContent = (newContent) =>
-    setSessions((s) =>
-      s.map((x) =>
-        x.id === currentId
-          ? { ...x, content: newContent, preview: newContent.replace(/<[^>]*>?/gm, "").slice(0, 60) + "..." }
-          : x
-      )
-    );
-
-  const filtered = sessions.filter((s) => s.title.toLowerCase().includes(search.toLowerCase()));
   const current = sessions.find((s) => s.id === currentId) || null;
 
   return (
     <div className="h-screen flex bg-[#050505] text-white">
       <Sidebar
-        sessions={filtered}
-        onNewBook={newBook}
-        onNewStoryboard={newStoryboard}
-        search={search}
-        setSessions={setSessions}
-        setSearch={setSearch}
-        onSelect={handleSelect}
-        currentId={currentId}
-        setView={setView}
-        onDelete={(id) => {
-          const updated = sessions.filter((s) => s.id !== id);
-          setSessions(updated);
-
-          if (id === currentId) setCurrentId(null);
-          localStorage.setItem("offlineWriterSessions", JSON.stringify(updated));
-        }}
         setView={setView}
       />
       {view === "layout" ? (
-        <EditLayout sessions={sessions} setSessions={setSessions} />
+        <EditLayout />
       ) : (
-        <Editor
+        <EditorWrapper
           current={current}
           onEditTitle={handleEditTitle}
           onEditContent={handleEditContent}
@@ -283,27 +140,8 @@ export default function App() {
       <BurgerMenu
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
-        current={current}
-        setSessions={setSessions}
       />
-
-      {/* Autosave indicator */}
-      <div className="fixed bottom-4 right-4 flex items-center gap-3 text-white/40 text-sm select-none">
-        {lastSaved && (
-          <span className="transition-opacity duration-500 opacity-80">
-            Saved ✓ ({lastSaved})
-          </span>
-        )}
-        <button
-          onClick={() => window.location.reload()}
-          className={`p-2 rounded-full border border-white/20 hover:border-white/40 transition ${
-            inactive ? "opacity-70 hover:opacity-100" : "opacity-30"
-          }`}
-          title="Reload from localStorage"
-        >
-          <RotateCw className="w-4 h-4" />
-        </button>
-      </div>
     </div>
   );
 }
+

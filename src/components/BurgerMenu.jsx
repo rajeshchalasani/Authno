@@ -1,9 +1,13 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Save, SaveAll } from "lucide-react";
+import { useSessions } from "../context/SessionsContext";
 
 const electronAPI = window.electron; // safe preload bridge
 
-export default function BurgerMenu({ open, onClose, current, setSessions }) {
+export default function BurgerMenu({ open, onClose }) {
+  const { state, dispatch } = useSessions();
+  const { sessions, currentId } = state;
+  const current = sessions.find((s) => s.id === currentId) || null;
   const [status, setStatus] = useState("idle");
   const menuRef = useRef(null);
 
@@ -31,11 +35,10 @@ export default function BurgerMenu({ open, onClose, current, setSessions }) {
       } else {
         const result = await electronAPI.saveAsBook({ content: current });
         if (result?.filePath) {
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === current.id ? { ...s, filePath: result.filePath } : s
-            )
-          );
+            const updatedSessions = sessions.map((s) =>
+                s.id === current.id ? { ...s, filePath: result.filePath } : s
+            );
+            dispatch({ type: 'SET_SESSIONS', payload: updatedSessions });
         }
       }
       setStatus("saved");
@@ -51,11 +54,10 @@ export default function BurgerMenu({ open, onClose, current, setSessions }) {
     if (!current) return;
     const result = await electronAPI.saveAsBook({ content: current });
     if (result?.filePath) {
-      setSessions((prev) =>
-        prev.map((s) =>
-          s.id === current.id ? { ...s, filePath: result.filePath } : s
-        )
-      );
+        const updatedSessions = sessions.map((s) =>
+            s.id === current.id ? { ...s, filePath: result.filePath } : s
+        );
+        dispatch({ type: 'SET_SESSIONS', payload: updatedSessions });
     }
   };
 

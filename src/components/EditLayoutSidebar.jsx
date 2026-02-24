@@ -1,7 +1,10 @@
 // src/components/EditLayoutSidebar.jsx
 import React, { useEffect, useState, useRef } from "react";
+import { useSessions } from "../context/SessionsContext";
 
-export default function EditLayoutSidebar({ sessions, setSessions, onClose }) {
+export default function EditLayoutSidebar({ onClose }) {
+  const { state, dispatch } = useSessions();
+  const { sessions } = state;
   const [editMode, setEditMode] = useState(false);
   const sidebarRef = useRef(null);
   const dragState = useRef({});
@@ -31,7 +34,7 @@ export default function EditLayoutSidebar({ sessions, setSessions, onClose }) {
     const updated = [...sessions];
     const [moved] = updated.splice(draggedIndex, 1);
     updated.splice(index, 0, moved);
-    setSessions(updated);
+    dispatch({ type: 'SET_SESSIONS', payload: updated });
     dragState.current.draggedIndex = index;
   };
 

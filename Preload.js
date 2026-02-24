@@ -27,12 +27,17 @@ contextBridge.exposeInMainWorld("electron", {
 
   // --- 📂 Handle double-clicked .authbook files ---
   onOpenAuthBook: (callback) => {
-    ipcRenderer.on("open-authbook", (event, fileData) => {
+    const listener = (event, fileData) => {
       if (!fileData) {
         alert("⚠️ Book could not be opened.");
         return;
       }
       callback(fileData);
-    });
+    };
+    ipcRenderer.on("open-authbook", listener);
+
+    return () => {
+      ipcRenderer.removeListener("open-authbook", listener);
+    };
   },
 });

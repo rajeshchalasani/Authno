@@ -1,22 +1,22 @@
 import React, { useState, useRef, useEffect } from "react";
 import Logo from "../logo.svg";
+import { useSessions } from "../context/SessionsContext";
 
 export default function Sidebar({
-  sessions,
-  setSessions,
-  onNewBook,
-  onNewStoryboard,
-  search,
-  setSearch,
-  onSelect,
-  currentId,
-  onDelete,
+  setView
 }) {
+  const { state, dispatch } = useSessions();
+  const { sessions, currentId } = state;
+  const [search, setSearch] = useState("");
   const [contextMenu, setContextMenu] = useState(null);
   const [editMode, setEditMode] = useState(false);
   const [bookDropdownOpen, setBookDropdownOpen] = useState(false);
   const sidebarRef = useRef(null);
   const dragState = useRef({});
+
+  const filteredSessions = sessions.filter((s) =>
+    s.title.toLowerCase().includes(search.toLowerCase())
+  );
 
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     // Load saved width from localStorage (default 288px = 18rem)
@@ -48,6 +48,10 @@ export default function Sidebar({
       sessionId,
     });
   };
+
+  const onDelete = (sessionId) => {
+    dispatch({ type: "DELETE_SESSION", payload: sessionId });
+  }
 
   const handleDelete = () => {
     if (!contextMenu?.sessionId) return;
@@ -119,7 +123,7 @@ export default function Sidebar({
     const updated = [...sessions];
     const [moved] = updated.splice(draggedIndex, 1);
     updated.splice(index, 0, moved);
-    setSessions(updated);
+    dispatch({ type: 'SET_SESSIONS', payload: updated });
     dragState.current.draggedIndex = index;
   };
 
@@ -205,6 +209,39 @@ export default function Sidebar({
     };
   }, [sidebarWidth]);
 
+  const onNewBook = () => {
+    const id = Date.now().toString();
+    const now = new Date().toISOString();
+    const newS = {
+      id,
+      title: "Untitled Book",
+      preview: "A new story...",
+      content: "",
+      type: "book",
+      created: now,
+      updated: now,
+    };
+    dispatch({ type: 'ADD_SESSION', payload: newS });
+  };
+  
+  const onNewStoryboard = () => {
+    const id = Date.now().toString();
+    const now = new Date().toISOString();
+    const newS = {
+      id,
+      title: "Untitled Storyboard",
+      preview: "Visual outline...",
+      content: "",
+      type: "storyboard",
+      created: now,
+      updated: now,
+    };
+    dispatch({ type: 'ADD_SESSION', payload: newS });
+  };
+  
+  const onSelect = (id) => {
+    dispatch({ type: 'SET_CURRENT_ID', payload: id });
+  }
 
   // === File I/O (open existing book) ===
   const handleOpenBook = async () => {
@@ -235,7 +272,7 @@ export default function Sidebar({
         };
 
         // Add it to the list
-        setSessions((prev) => [newBook, ...prev]);
+        dispatch({ type: 'ADD_SESSION', payload: newBook });
       } catch (err) {
         console.error("Error opening book:", err);
       }
@@ -337,12 +374,12 @@ export default function Sidebar({
         >
           <h3 className="text-xs text-white/70 px-2 mb-2">Sessions</h3>
           <div className="flex flex-col gap-2">
-            {sessions.length === 0 ? (
+            {filteredSessions.length === 0 ? (
               <div className="text-sm text-white/40 px-2 italic">
                 No sessions yet — create one.
               </div>
             ) : (
-              sessions.map((s, i) => (
+              filteredSessions.map((s, i) => (
                 <div
                   key={s.id}
                   draggable={editMode}
